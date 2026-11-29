@@ -40,10 +40,21 @@ jobs:
             || echo "::warning::0002 patch skipped (not needed on this tree)"
 
       - name: Build keychron_b1_usn
+        shell: bash
         run: |
+          set -o pipefail
           west build -s zmk/app -d build -b keychron -- \
             -DZMK_CONFIG="${GITHUB_WORKSPACE}/config" \
-            -DSHIELD=keychron_b1_usn
+            -DSHIELD=keychron_b1_usn 2>&1 | tee build.log
+
+      - name: Publish build log if the build failed
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: failure-${{ github.run_number }}
+          name: build ${{ github.run_number }} — failure log
+          body: "Build failed; download build.log for the compiler output."
+          files: build.log
 
       - name: Prove the 2.4 GHz path is compiled in
         run: |
