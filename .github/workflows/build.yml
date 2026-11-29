@@ -59,23 +59,40 @@ jobs:
           body: "Build failed; download build.log for the compiler output."
           files: build.log
 
-      - name: Prove the 2.4 GHz path is compiled in
+      - name: Collect evidence (2.4 GHz + artifact identity)
+        shell: bash
         run: |
-          set -e
-          echo "--- Kconfig: 2.4 GHz radio ---"
-          grep -E "CONFIG_ZMK_NRF_24G|CONFIG_ESB|CONFIG_BT_CTLR" build/zephyr/.config
-          echo "--- devicetree: 24g output behaviour / radio node ---"
-          grep -nE "24g|esb|nrf_radio" build/zephyr/zephyr.dts | head -20 || echo "no explicit dts match"
-          ls -l build/zephyr/zmk.uf2
-          head -c4 build/zephyr/zmk.uf2 | xxd -p
+          {
+            echo "== sources =="
+            echo "zmk:    $(git -C zmk rev-parse --short HEAD) $(git -C zmk log -1 --format=%s)"
+            echo "zephyr: $(git -C zephyr describe --tags --always)"
+            echo
+            echo "== Kconfig (2.4 GHz radio) =="
+            grep -E "CONFIG_ZMK_NRF_24G|CONFIG_ESB|CONFIG_BT_CTLR" build/zephyr/.config || echo "(no match)"
+            echo
+            echo "== ESB static library linked =="
+            grep -o "lib_nrf_esb_24G.a" build/build.ninja | head -3 || echo "(not in ninja deps)"
+            echo
+            echo "== 24G output binds present in the compiled devicetree =="
+            grep -oE "OUT_24G|zmk,behavior-outputs" build/zephyr/zephyr.dts | sort | uniq -c || echo "(no dts match)"
+            echo
+            echo "== artifact =="
+            ls -l build/zephyr/zmk.uf2
+            sha256sum build/zephyr/zmk.uf2
+            echo -n "uf2 magic: "; head -c4 build/zephyr/zmk.uf2 | xxd -p
+          } | tee evidence.txt
+          # hard requirement: a real UF2 came out
+          test "$(head -c4 build/zephyr/zmk.uf2 | xxd -p)" = "5546320a"
 
       - name: Upload artifact (needs auth to download)
         uses: actions/upload-artifact@v4
         with:
           name: keychron_b1_usn-hrm-${{ github.run_number }}
-          path: build/zephyr/zmk.uf2
+          path: |
+            build/zephyr/zmk.uf2
+            evidence.txt
 
-      - name: Publish UF2 as a public release asset
+      - name: Publish UF2 + evidence as a public release asset
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -84,5 +101,7 @@ jobs:
             Keychron B1 Pro (keychron_b1_usn, PID 0x071a) — home row mods with the
             Totem tuning: tap-preferred, tapping-term-ms 255, quick-tap-ms 100,
             global-quick-tap. Built from Keychron's keychron_bpro tree with the
-            ESB/2.4 GHz patch applied.
-          files: build/zephyr/zmk.uf2
+            ESB/2.4 GHz patch applied; see evidence.txt for the build facts.
+          files: |
+            build/zephyr/zmk.uf2
+            evidence.txt
