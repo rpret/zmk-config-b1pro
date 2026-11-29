@@ -24,12 +24,6 @@ jobs:
       - name: West update (Keychron/zmk keychron_bpro + Zephyr + modules)
         run: west update
 
-      - name: Record what we are building
-        run: |
-          echo "zmk:    $(git -C zmk rev-parse --short HEAD) $(git -C zmk log -1 --format=%s)"
-          echo "zephyr: $(git -C zephyr describe --tags --always)"
-          grep -E "ZMK_NRF_24G|ESB" zmk/app/boards/arm/keychron/keychron_defconfig || true
-
       - name: Apply Keychron ESB / 2.4 GHz patch to Zephyr
         run: |
           cd zephyr
@@ -50,39 +44,46 @@ jobs:
             -DZMK_CONFIG="${GITHUB_WORKSPACE}/config" \
             -DSHIELD=keychron_b1_usn 2>&1 | tee build.log
 
-      - name: Publish build log if the build failed
-        if: failure()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: failure-${{ github.run_number }}
-          name: build ${{ github.run_number }} — failure log
-          body: "Build failed; download build.log for the compiler output."
-          files: build.log
-
       - name: Collect evidence (2.4 GHz + artifact identity)
         shell: bash
         run: |
-          {
-            echo "== sources =="
-            echo "zmk:    $(git -C zmk rev-parse --short HEAD) $(git -C zmk log -1 --format=%s)"
-            echo "zephyr: $(git -C zephyr describe --tags --always)"
-            echo
-            echo "== Kconfig (2.4 GHz radio) =="
-            grep -E "CONFIG_ZMK_NRF_24G|CONFIG_ESB|CONFIG_BT_CTLR" build/zephyr/.config || echo "(no match)"
-            echo
-            echo "== ESB static library linked =="
-            grep -o "lib_nrf_esb_24G.a" build/build.ninja | head -3 || echo "(not in ninja deps)"
-            echo
-            echo "== 24G output binds present in the compiled devicetree =="
-            grep -oE "OUT_24G|zmk,behavior-outputs" build/zephyr/zephyr.dts | sort | uniq -c || echo "(no dts match)"
-            echo
-            echo "== artifact =="
-            ls -l build/zephyr/zmk.uf2
-            sha256sum build/zephyr/zmk.uf2
-            echo -n "uf2 magic: "; head -c4 build/zephyr/zmk.uf2 | xxd -p
-          } | tee evidence.txt
-          # hard requirement: a real UF2 came out
-          test "$(head -c4 build/zephyr/zmk.uf2 | xxd -p)" = "5546320a"
+          python3 - <<'PY' | tee evidence.txt
+          import hashlib, os, re, subprocess
+
+          def sh(cmd):
+              try:
+                  return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
+              except Exception as e:  # noqa: BLE001
+                  return f"<error: {e}>"
+
+          uf2 = 'build/zephyr/zmk.uf2'
+          print("== sources ==")
+          print("zmk:    ", sh("git -C zmk rev-parse --short HEAD"), sh("git -C zmk log -1 --format=%s"))
+          print("zephyr: ", sh("git -C zephyr describe --tags --always"))
+          print()
+          print("== Kconfig: 2.4 GHz radio ==")
+          cfg = open('build/zephyr/.config', errors='replace').read() if os.path.exists('build/zephyr/.config') else ''
+          hits = [l for l in cfg.splitlines() if re.search(r'ZMK_NRF_24G|CONFIG_ESB', l)]
+          print("\n".join(hits) if hits else "(no 24G/ESB lines in .config)")
+          print()
+          print("== ESB static library in link deps ==")
+          print("yes" if 'lib_nrf_esb_24G.a' in open('build/build.ninja', errors='replace').read() else "NO — 2.4 GHz library not linked")
+          print()
+          print("== artifact ==")
+          data = open(uf2, 'rb').read()
+          print("path:  ", os.path.abspath(uf2))
+          print("size:  ", len(data), "bytes")
+          print("sha256:", hashlib.sha256(data).hexdigest())
+          print("magic: ", data[:4].hex(), "(expect 5546320a = 'UF2\\n')")
+          assert data[:4] == b'UF2\n', "not a UF2 image — refusing to publish"
+          assert len(data) > 100_000, f"UF2 suspiciously small: {len(data)} bytes"
+          print()
+          print("== home row bindings present in the compiled devicetree ==")
+          dts = open('build/zephyr/zephyr.dts', errors='replace').read() if os.path.exists('build/zephyr/zephyr.dts') else ''
+          for want in ('LEFT_CONTROL', 'LEFT_ALT', 'LEFT_SHIFT', 'LEFT_GUI', 'RIGHT_META', 'RIGHT_ALT'):
+              print(f"  {want}: {'yes' if want in dts.upper() else 'NO'}")
+          print("  tapping-term 255 in there:", 'yes' if '255' in dts else 'check keymap')
+          PY
 
       - name: Upload artifact (needs auth to download)
         uses: actions/upload-artifact@v4
@@ -91,6 +92,7 @@ jobs:
           path: |
             build/zephyr/zmk.uf2
             evidence.txt
+            build.log
 
       - name: Publish UF2 + evidence as a public release asset
         uses: softprops/action-gh-release@v2
@@ -98,10 +100,30 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: B1 Pro HRM build ${{ github.run_number }}
           body: |
-            Keychron B1 Pro (keychron_b1_usn, PID 0x071a) — home row mods with the
-            Totem tuning: tap-preferred, tapping-term-ms 255, quick-tap-ms 100,
-            global-quick-tap. Built from Keychron's keychron_bpro tree with the
-            ESB/2.4 GHz patch applied; see evidence.txt for the build facts.
+            Keychron B1 Pro (keychron_b1_usn, PID 0x071a) — home row mods with the Totem
+            tuning: tap-preferred, tapping-term-ms 255, quick-tap-ms 100, global-quick-tap.
+            Built from Keychron's keychron_bpro tree with the ESB/2.4 GHz patch applied.
+            See evidence.txt for the build facts.
           files: |
             build/zephyr/zmk.uf2
+            evidence.txt
+            build.log
+
+      - name: Publish logs if anything failed
+        if: failure()
+        shell: bash
+        run: |
+          touch evidence.txt build.log
+          echo "see the attached evidence.txt / build.log" > failed.txt
+        continue-on-error: true
+
+      - name: Attach failure logs
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: failure-${{ github.run_number }}
+          name: build ${{ github.run_number }} — failure log
+          body: "Build failed; download the log for details."
+          files: |
+            build.log
             evidence.txt
