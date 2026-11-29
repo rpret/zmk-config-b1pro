@@ -52,6 +52,18 @@ Keyboard in **cable** mode, then either
 
 Keep the previous image; if the keyboard misbehaves, flashing the stock image restores it.
 
+### The flashing route that actually works on this board (2026-11-29)
+
+1. Hold **`Fn` + `-`** (minus) for ~3 s. (Not F11 — that is volume-down; the bootloader is the `Boot`
+   entry on the Fn layer's number row, i.e. the minus key.)
+2. The board re-enumerates as `239a:0029 Adafruit Keychron DFU` and a **32 MB `NRF52BOOT`** volume appears.
+   On Fedora it is not auto-mounted; `sudo mount /dev/sda /mnt/x`, then `sudo cp zmk.uf2 /mnt/x/`
+   (the mount is root-owned, a plain `cp` gets permission denied).
+3. It auto-ejects and the keyboard comes back as `3434:071a`.
+
+Before the first flash, the bootloader's own **`CURRENT.UF2`** was copied off as the rollback image
+(stock V1.0.2). Keep such a dump: it is the only true way back.
+
 ## History
 
 - 2026-11-29 — created. Home row mods had first been written into the keyboard's runtime keymap via
