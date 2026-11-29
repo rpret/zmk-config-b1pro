@@ -1,0 +1,15 @@
+manifest:
+  defaults:
+    remote: keychron
+  remotes:
+    - name: keychron
+      url-base: https://github.com/Keychron
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+  projects:
+    - name: zmk
+      remote: keychron
+      revision: keychron_bpro
+      import: app/west.yml
+  self:
+    path: config

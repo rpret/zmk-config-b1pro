@@ -1,0 +1,8 @@
+---
+# Keychron B1 Pro (ANSI US, PID 0x071a) — shield keychron_b1_usn on board "keychron".
+# Kept for reference / for switching to Keychron's reusable build workflow; the
+# workflow in .github/workflows/build.yml builds this target directly.
+include:
+  - board: keychron
+    shield: keychron_b1_usn
+    artifact-name: keychron_b1_usn-hrm

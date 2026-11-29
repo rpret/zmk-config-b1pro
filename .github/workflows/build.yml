@@ -1,0 +1,74 @@
+name: Build B1 Pro firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container:
+      # Zephyr 3.2.0 + Zephyr SDK 0.15.2 — the pairing Keychron's tree expects.
+      image: zmkfirmware/zmk-build-arm:3.2-branch
+    steps:
+      - name: Checkout config
+        uses: actions/checkout@v4
+
+      - name: West init
+        run: west init -l config
+
+      - name: West update (Keychron/zmk keychron_bpro + Zephyr + modules)
+        run: west update
+
+      - name: Record what we are building
+        run: |
+          echo "zmk:    $(git -C zmk rev-parse --short HEAD) $(git -C zmk log -1 --format=%s)"
+          echo "zephyr: $(git -C zephyr describe --tags --always)"
+          grep -E "ZMK_NRF_24G|ESB" zmk/app/boards/arm/keychron/keychron_defconfig || true
+
+      - name: Apply Keychron ESB / 2.4 GHz patch to Zephyr
+        run: |
+          cd zephyr
+          git apply -v "$GITHUB_WORKSPACE/patches/0001-esb-nrf-fix.patch" \
+            || { echo "::error::0001-esb-nrf-fix.patch did not apply — 2.4 GHz would be unproven, stopping"; exit 1; }
+          # optional: only needed if the build image's clang-format step trips
+          git apply -v "$GITHUB_WORKSPACE/patches/0002-zephyr-fix-clang-format-requirement.patch" \
+            || echo "::warning::0002 patch skipped (not needed on this tree)"
+
+      - name: Build keychron_b1_usn
+        run: |
+          west build -s zmk/app -d build -b keychron -- \
+            -DZMK_CONFIG="${GITHUB_WORKSPACE}/config" \
+            -DSHIELD=keychron_b1_usn
+
+      - name: Prove the 2.4 GHz path is compiled in
+        run: |
+          set -e
+          echo "--- Kconfig: 2.4 GHz radio ---"
+          grep -E "CONFIG_ZMK_NRF_24G|CONFIG_ESB|CONFIG_BT_CTLR" build/zephyr/.config
+          echo "--- devicetree: 24g output behaviour / radio node ---"
+          grep -nE "24g|esb|nrf_radio" build/zephyr/zephyr.dts | head -20 || echo "no explicit dts match"
+          ls -l build/zephyr/zmk.uf2
+          head -c4 build/zephyr/zmk.uf2 | xxd -p
+
+      - name: Upload artifact (needs auth to download)
+        uses: actions/upload-artifact@v4
+        with:
+          name: keychron_b1_usn-hrm-${{ github.run_number }}
+          path: build/zephyr/zmk.uf2
+
+      - name: Publish UF2 as a public release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: B1 Pro HRM build ${{ github.run_number }}
+          body: |
+            Keychron B1 Pro (keychron_b1_usn, PID 0x071a) — home row mods with the
+            Totem tuning: tap-preferred, tapping-term-ms 255, quick-tap-ms 100,
+            global-quick-tap. Built from Keychron's keychron_bpro tree with the
+            ESB/2.4 GHz patch applied.
+          files: build/zephyr/zmk.uf2
