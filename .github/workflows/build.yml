@@ -39,6 +39,9 @@ jobs:
           git apply -v "$GITHUB_WORKSPACE/patches/0002-zephyr-fix-clang-format-requirement.patch" \
             || echo "::warning::0002 patch skipped (not needed on this tree)"
 
+      - name: West Zephyr export
+        run: west zephyr-export
+
       - name: Build keychron_b1_usn
         shell: bash
         run: |
